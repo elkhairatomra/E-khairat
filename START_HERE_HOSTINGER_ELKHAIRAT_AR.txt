@@ -1,0 +1,89 @@
+حزمة نشر نظام تسجيل العمرة – وكالة الخيرات
+النطاق المستهدف: elkhairat.el-khairat.com
+الاستضافة: Hostinger VPS
+النظام المقترح: Ubuntu 24.04 LTS نظيف
+
+مهم قبل البدء
+- هذه الحزمة لا تنشر نفسها تلقائياً ولا تحتوي على بيانات المعتمرين أو كلمات المرور أو مفتاح التشفير.
+- لا ترفع المشروع إلى public_html؛ التطبيق Python/Flask ويحتاج VPS مع صلاحيات root.
+- لا تغيّر سجلات DNS الخاصة بالنطاق الرئيسي el-khairat.com أو www. المطلوب سجل فرعي واحد فقط.
+- لا ترسل كلمة مرور VPS أو محتوى /etc/umrah.env لأي شخص.
+
+المرحلة 1: إنشاء VPS
+1. من Hostinger hPanel افتح VPS ثم اختر إنشاء VPS.
+2. اختر Ubuntu 24.04 LTS نظيفاً دون لوحة تحكم إن أمكن.
+3. بعد الإنشاء احتفظ بعنوان IPv4 وكلمة مرور root في مكان آمن.
+4. من Firewall الخاص بـ Hostinger اسمح بالمنافذ TCP: 22 و80 و443. لا تفتح 8000 للعامة.
+
+المرحلة 2: ربط النطاق الفرعي
+من DNS Zone للنطاق el-khairat.com أضف:
+Type: A
+Name/Host: elkhairat
+Points to: IPv4 الخاص بـ VPS
+TTL: القيمة الافتراضية
+
+لا تعدّل @ أو www. إذا كان هناك سجل A أو AAAA أو CNAME متعارض باسم elkhairat فقط، راجعه وأزل التعارض الخاص بهذا الاسم فقط. إذا كانت DNS تُدار عبر Cloudflare أو مزود آخر، أضف السجل هناك واجعل Proxy غير مفعّل مؤقتاً أثناء إصدار شهادة SSL.
+
+تحقق من الانتشار (على Windows PowerShell):
+nslookup elkhairat.el-khairat.com
+يجب أن يظهر IPv4 الخاص بـ VPS. قد يستغرق انتشار DNS حتى 24 ساعة.
+
+المرحلة 3: رفع الحزمة من Windows
+ضع ملف ZIP في مجلد معروف، ثم افتح PowerShell في ذلك المجلد ونفّذ:
+scp .\umrah_registration_hostinger_elkhairat.zip root@VPS_IP:/root/
+استبدل VPS_IP بعنوان الخادم الحقيقي.
+
+المرحلة 4: تثبيت التطبيق
+اتصل بالخادم:
+ssh root@VPS_IP
+ثم نفّذ:
+apt-get update && apt-get install -y unzip
+rm -rf /root/umrah_registration
+unzip -q /root/umrah_registration_hostinger_elkhairat.zip -d /root
+cd /root/umrah_registration
+bash deploy/install.sh elkhairat.el-khairat.com YOUR_EMAIL
+
+استبدل YOUR_EMAIL ببريد إداري صحيح لتلقي إشعارات شهادة SSL.
+سيطلب المثبّت:
+- UMRAH_SECRET: اتركه فارغاً لإنشاء مفتاح جديد إذا كانت هذه قاعدة جديدة. إذا كنت تنقل قاعدة بيانات قديمة مشفرة، أدخل المفتاح القديم نفسه حرفياً.
+- كلمة مرور المدير: 12 حرفاً على الأقل، ولا تظهر أثناء الكتابة.
+
+لا تغلق جلسة SSH حتى تظهر رسالة Done ورابط https.
+
+المرحلة 5: التحقق
+نفّذ:
+systemctl status umrah --no-pager
+systemctl status nginx --no-pager
+systemctl list-timers umrah-backup.timer
+ثم افتح:
+https://elkhairat.el-khairat.com
+
+المرحلة 6: حماية المفتاح والنسخ الاحتياطية
+مفتاح UMRAH_SECRET ضروري لفك تشفير أرقام الجوازات. فقدانه يعني تعذر استرجاع هذه الأرقام.
+احفظ نسخة آمنة من الملف /etc/umrah.env خارج الخادم، ولا ترسله بالبريد أو WhatsApp ولا تضعه داخل مجلد الموقع.
+النسخ اليومية محفوظة في /var/backups/umrah (آخر 14 نسخة). نزّل نسخة مشفرة/محمية إلى جهاز الوكالة بانتظام.
+
+أوامر الصيانة:
+systemctl status umrah
+journalctl -u umrah -n 80 --no-pager
+systemctl restart umrah
+systemctl start umrah-backup
+ls -lh /var/backups/umrah
+
+نقل قاعدة بيانات قديمة (إن وجدت)
+1. أوقف التطبيق القديم وخذ نسخة SQLite سليمة باستخدام sqlite3 backup API، ولا تنس UMRAH_SECRET القديم.
+2. ارفع umrah.db إلى /root على VPS.
+3. بعد التثبيت، نفّذ:
+systemctl stop umrah
+rm -f /var/lib/umrah/umrah.db-wal /var/lib/umrah/umrah.db-shm
+install -o umrah -g umrah -m 600 /root/umrah.db /var/lib/umrah/umrah.db
+systemctl start umrah
+rm -f /root/umrah.db
+4. لا تنفذ هذه الخطوة إذا لم تكن تنقل قاعدة بيانات فعلية. لا تستبدل قاعدة البيانات الحية بملف فارغ.
+
+حدود معروفة يجب معرفتها
+- قاعدة SQLite مناسبة لمستخدمين متعددين بحجم خفيف، وليست قاعدة بيانات عالية التزامن.
+- النسخة الحالية لا تعزل بيانات الموظفين حسب فرع الوكالة؛ الصلاحيات حسب الأقسام.
+- بعض البيانات الشخصية مثل الأسماء والهواتف والمدفوعات مخزنة دون تشفير على مستوى الحقول؛ حماية ملف قاعدة البيانات والنسخ الاحتياطية ضرورية.
+- لا يوجد تطبيق Android مستقل في هذه الحزمة؛ الاستخدام من الهاتف عبر متصفح HTTPS.
+- لا تضع VPS تحت لوحة تحكم أو إعدادات غير معروفة قبل التثبيت؛ الحزمة تضبط Nginx وGunicorn وsystemd بنفسها.
